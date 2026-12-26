@@ -83,6 +83,15 @@ def restore_backup(backup_path: Path, restore_db_path: Path, timeout_seconds: fl
 
 
 def _run_representative_queries(conn: sqlite3.Connection) -> list[str]:
+    """Run sample-data queries only when those tables actually exist.
+
+    Generic SQLite backups (without customers/orders) are still verified by
+    checksum, schema, row counts and content hashes; they must not fail just
+    because the demo tables are absent.
+    """
+    tables = set(supported_tables(conn))
+    if not {"customers", "orders"}.issubset(tables):
+        return ["generic table checks"]
     q1 = conn.execute(
         """
         SELECT c.region, COUNT(*)
@@ -156,6 +165,11 @@ def verify_restored_db(restored_db: Path, manifest: dict[str, Any]) -> tuple[lis
                     "ok": observed_hash == expected_hash,
                     "detail": f"expected={expected_hash} observed={observed_hash}",
                 }
+            )
+
+        for table in sorted(set(table_expectations) - set(supported_tables(conn))):
+            checks.append(
+                {"name": f"table_{table}_in_restored_db", "ok": False, "detail": "table in manifest but missing from restored db"}
             )
 
         query_names = _run_representative_queries(conn)

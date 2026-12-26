@@ -16,23 +16,35 @@ from .utils import (
 
 
 def create_backup(source_db: Path, backup_path: Path, backup_id: str) -> tuple[Path, Path, dict]:
-    if not source_db.exists():
+    if not source_db.is_file():
         raise OperationalError(f"Source database not found: {source_db}")
     if backup_path.exists():
         raise OperationalError(f"Backup destination already exists: {backup_path}")
 
     backup_path.parent.mkdir(parents=True, exist_ok=True)
 
-    src_conn = sqlite3.connect(source_db)
     try:
-        src_conn.execute("PRAGMA foreign_keys = ON")
-        dst_conn = sqlite3.connect(backup_path)
+        src_conn = sqlite3.connect(f"file:{source_db}?mode=ro", uri=True)
         try:
-            src_conn.backup(dst_conn)
+            # Fail cleanly (instead of a traceback) when the source is not a
+            # real SQLite database, and never leave a partial backup behind.
+            integrity = src_conn.execute("PRAGMA integrity_check").fetchone()
+            if not integrity or integrity[0] != "ok":
+                raise OperationalError(f"Source is not a healthy SQLite database: {source_db}")
+            src_conn.execute("PRAGMA foreign_keys = ON")
+            dst_conn = sqlite3.connect(backup_path)
+            try:
+                src_conn.backup(dst_conn)
+            finally:
+                dst_conn.close()
         finally:
-            dst_conn.close()
-    finally:
-        src_conn.close()
+            src_conn.close()
+    except OperationalError:
+        backup_path.unlink(missing_ok=True)
+        raise
+    except sqlite3.Error as err:
+        backup_path.unlink(missing_ok=True)
+        raise OperationalError(f"Backup failed: {err}") from err
 
     snapshot_conn = sqlite3.connect(backup_path)
     try:

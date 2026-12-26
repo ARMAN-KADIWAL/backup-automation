@@ -63,12 +63,17 @@ def supported_tables(conn: sqlite3.Connection) -> list[str]:
     return [str(r[0]) for r in rows]
 
 
+def quote_ident(name: str) -> str:
+    """Quote a SQLite identifier safely, escaping embedded double quotes."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 def row_count(conn: sqlite3.Connection, table: str) -> int:
-    return int(conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
+    return int(conn.execute(f"SELECT COUNT(*) FROM {quote_ident(table)}").fetchone()[0])
 
 
 def _pk_order_columns(conn: sqlite3.Connection, table: str) -> list[str]:
-    info = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+    info = conn.execute(f"PRAGMA table_info({quote_ident(table)})").fetchall()
     pks = sorted((row for row in info if int(row[5]) > 0), key=lambda row: int(row[5]))
     if pks:
         return [str(row[1]) for row in pks]
@@ -90,11 +95,11 @@ def _encode_value(value: Any) -> str:
 
 
 def table_content_hash(conn: sqlite3.Connection, table: str) -> str:
-    columns = [str(row[1]) for row in conn.execute(f'PRAGMA table_info("{table}")').fetchall()]
+    columns = [str(row[1]) for row in conn.execute(f"PRAGMA table_info({quote_ident(table)})").fetchall()]
     order_cols = _pk_order_columns(conn, table)
-    order_by = ", ".join([f'"{col}"' for col in order_cols])
-    col_select = ", ".join([f'"{col}"' for col in columns])
-    rows = conn.execute(f'SELECT {col_select} FROM "{table}" ORDER BY {order_by}').fetchall()
+    order_by = ", ".join([quote_ident(col) for col in order_cols])
+    col_select = ", ".join([quote_ident(col) for col in columns])
+    rows = conn.execute(f"SELECT {col_select} FROM {quote_ident(table)} ORDER BY {order_by}").fetchall()
 
     digest = hashlib.sha256()
     digest.update(("|".join(columns)).encode("utf-8"))
